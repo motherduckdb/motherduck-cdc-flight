@@ -10,6 +10,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   rebuilds" cancels such a copy too. This raises the release level: it needs the apply, table-action and
   table-membership Flights on this release, so plan and apply each source, and redeploy the operations Dive
   ([docs/upgrading.md](docs/upgrading.md#retried-first-copies-and-rolling-back)).
+- **The operations Dive says when sources are on different packages**, above the Overview's cards, and when it
+  couldn't read the registered packages instead of showing none. Redeploy the Dive to get it
+  ([docs/dive.md](docs/dive.md#package-version)).
 
 ## 0.7.0
 

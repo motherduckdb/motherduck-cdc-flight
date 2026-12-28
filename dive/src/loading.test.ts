@@ -38,8 +38,9 @@ const out = esbuild.buildSync({
 const mod = { exports: {} as { render: (name: string) => string; renderOwner: (name: string) => string; html: (name: string) => string; renderText: (text: string, actions: Record<string, unknown>) => string } };
 new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
 
-type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'schemaChanges' | 'sourceSlots' | 'sourcePackages' | 'latestRelease' | 'runLogs' | 'logsSetting' | 'lastRuns' | 'other';
+type Name = 'opsColumns' | 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'schemaChanges' | 'sourceSlots' | 'sourcePackages' | 'latestRelease' | 'runLogs' | 'logsSetting' | 'lastRuns' | 'other';
 const SQL: [string, Name][] = [
+  [Q.opsColumns(), 'opsColumns'],
   [Q.sourcePackages(Q.ALL), 'sourcePackages'],
   [Q.latestRelease(), 'latestRelease'],
   [Q.runLogs(logQuery('shop', LOG_DEFAULTS)), 'runLogs'],
@@ -450,4 +451,21 @@ test('an older ops database: no flights table shows no package line and no error
   }
   const blank = { ...answers, sourcePackages: { data: [{ source_id: 'shop', command: 'apply', package: null, package_version: null }] } };
   assert.match(html('source', blank), /Registered package unknown/);
+});
+
+test('packages that could not be read are said, and a partial rollout is one Overview line', () => {
+  const answers = { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] } };
+  const has = { opsColumns: { data: [{ col: 'flights.package_version' }] } };
+  const broken = { ...answers, ...has, sourcePackages: { error: new Error('IO Error: share') } };
+  for (const screen of ['source', 'overview'] as const) {
+    const out = html(screen, broken);
+    assert.match(out, /Couldn’t read the registered packages/);
+    assert.doesNotMatch(out, /IO Error/);
+  }
+  // no flights table: nothing to read, so nothing is said
+  assert.doesNotMatch(html('overview', { ...broken, opsColumns: { data: [] } }), /registered packages/);
+  const rows = [['shop', '0.6.1'], ['orders', '0.7.0']].map(([source_id, v]) => ({ source_id, command: 'apply', package: v, package_version: v }));
+  const out = html('overview', { ...answers, ...has, sourcePackages: { data: rows } });
+  assert.match(out, /Sources are registered with different packages: 0\.6\.1 \(shop\); 0\.7\.0 \(orders\)/);
+  assert.match(out, />How to upgrade<\/a>/);
 });

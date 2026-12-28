@@ -81,6 +81,22 @@ export function packageHead(p: SourcePackage): string {
   return `Registered package ${partText(p.parts[0])}`;
 }
 
+/** The Overview's line when sources are registered with different packages (a partial rollout),
+ * else null. A source with no flights rows isn't in `packages`, so it isn't counted. */
+export function rolloutText(packages: ReadonlyMap<string, SourcePackage>): string | null {
+  const groups = new Map<string, string[]>();
+  for (const [source, p] of packages) {
+    const key = p.state === 'registered' ? partText(p.parts[0]) : p.state;
+    groups.set(key, [...(groups.get(key) ?? []), source]);
+  }
+  if (groups.size < 2) return null;
+  const parts = [...groups].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
+  return `Sources are registered with different packages: ${parts.map(([key, sources]) => `${key} (${sources.sort().join(', ')})`).join('; ')}`;
+}
+
+/** Said when cdc_ops.flights has packages but they couldn't be read: not the same as none. */
+export const PACKAGES_UNREADABLE = 'Couldn’t read the registered packages';
+
 /** The flag's text (approved), linked to releaseUrl(newer). */
 export const availableLabel = (newer: string): string => `${newer} is available`;
 

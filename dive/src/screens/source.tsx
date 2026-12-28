@@ -6,7 +6,7 @@ import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle,
 import { countWords, byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, batchLine, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow, SCHEMA_CHANGES_LABEL, schemaChangesValue } from '../model';
 import { OWNER } from '../owner';
 import { outageText } from '../outage';
-import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
+import { packageHead, PACKAGES_UNREADABLE, UPGRADE_URL, type SourcePackage } from '../release';
 import * as Q from '../queries';
 import { caps, card, CARD, INK, MONO, MUTED, PAGE, pill, RULE, SOURCE_STATUS, STATUS, walColor, type SourceStatus } from '../theme';
 import { LastSync, rowActionLabel, StatusAsOf } from './overview';
@@ -45,7 +45,7 @@ export function SourcePage() {
   const p = pipe.rows.find((r) => r.source_id === s.source_id) ?? {};
   const w = wal(s);
   const replica = standby.bySource.get(s.source_id) ?? null;
-  const pkg = packages.get(s.source_id) ?? null;
+  const pkg = packages.bySource.get(s.source_id) ?? null;
   const last = (runs.rows.find((r) => r.source_id === s.source_id) ?? {}) as Record<string, unknown>;
   const runLines = (id: unknown, status: unknown) => (id ? () => openLogs(s.source_id, { run: { id: String(id), status: status == null ? null : String(status) } }) : null);
   const conflict = conflictReason(s);
@@ -68,7 +68,7 @@ export function SourcePage() {
           <StatusAsOf />
           <LastSync s={s} failed />
           {OWNER ? <span>Owner <strong style={{ color: INK, fontWeight: 600 }}>{who(OWNER)}</strong></span> : null}
-          {pkg ? <PackageLine p={pkg} /> : null}
+          {pkg ? <PackageLine p={pkg} /> : packages.unreadable ? <span>{PACKAGES_UNREADABLE}</span> : null}
           {changes ? <span>{SCHEMA_CHANGES_LABEL} <strong style={{ color: INK, fontWeight: 600 }}>{schemaChangesValue(changes.get(s.source_id) ?? 0)}</strong></span> : null}
           <button type="button" className="linkish" onClick={() => openLogs(s.source_id)}>Logs</button>
         </div>
@@ -485,7 +485,7 @@ function SetupCard({ s }: { s: SourceRow }) {
 /** The registered packages (src/release.ts): "Registered package 0.1.0 · commit 4d8002f",
  * "· 0.2.0 is available" when PyPI has a newer release, and "· How to upgrade" then or when
  * the Flights' packages are mixed. */
-function PackageLine({ p }: { p: SourcePackage }) {
+export function PackageLine({ p }: { p: SourcePackage }) {
   return (
     <span>
       {packageHead(p)}

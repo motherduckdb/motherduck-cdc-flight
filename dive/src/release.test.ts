@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { availableLabel, isNewer, latchedLatest, PYPI_GIVE_UP_MS, pypiStep, type PypiLatch, latestOf, packageHead, packageText, PYPI_JSON, releaseUrl, sourcePackage, UPGRADE_URL } from './release.ts';
+import { availableLabel, isNewer, latchedLatest, PYPI_GIVE_UP_MS, pypiStep, type PypiLatch, latestOf, packageHead, packageText, PYPI_JSON, releaseUrl, sourcePackage, rolloutText, UPGRADE_URL } from './release.ts';
 
 const SHA = '4d8002f0123456789abcdef0123456789abcdef0';
 const row = (package_version: string | null, pkg: string | null = package_version, command = 'apply') => ({ source_id: 'shop', command, package: pkg, package_version });
@@ -91,4 +91,16 @@ test('PyPI: an answer in time sticks; a give-up after it changes nothing', () =>
   assert.equal(latchedLatest(run(answer('0.2.0'), answer('0.3.0'))), '0.2.0');
   // an error or an unreadable answer in time: no flag, as before
   assert.equal(latchedLatest(run(answer(null), GIVE_UP)), null);
+});
+
+test('a partial rollout across sources is one line; sources alike are none', () => {
+  const of = (version: string, pkg = version) => sourcePackage([row(version, pkg)], null)!;
+  assert.equal(rolloutText(new Map()), null);
+  assert.equal(rolloutText(new Map([['a', of('0.7.0')], ['b', of('0.7.0')]])), null);
+  assert.equal(
+    rolloutText(new Map([['orders', of('0.10.0')], ['billing', of('0.9.0')], ['shop', of('0.10.0')]])),
+    'Sources are registered with different packages: 0.9.0 (billing); 0.10.0 (orders, shop)',
+  );
+  const mixed = sourcePackage([row('0.6.1'), row('0.7.0', '0.7.0', 'ingest')], null)!;
+  assert.equal(rolloutText(new Map([['a', of('0.7.0')], ['b', mixed]])), 'Sources are registered with different packages: 0.7.0 (a); mixed (b)');
 });
