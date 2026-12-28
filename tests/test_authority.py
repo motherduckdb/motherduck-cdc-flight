@@ -832,6 +832,7 @@ NOT_REACHED = {
     "deploy.source_adapter": "a source's upgrade approval and comparison, never run by a Flight",
     "deploy.dive_adapter": "the Dive step of an upgrade, never run by a Flight",
     "deploy.setup_adapter": "the Setup step of an upgrade, never run by a Flight",
+    "deploy.notifier_adapter": "the notifier step of an upgrade, never run by a Flight",
     "deploy.main": "cdc-flight-deploy's command dispatch, run outside a Flight",
     "deploy.setup_cli": "cdc-flight-deploy setup, the Setup Flight's client, run outside a Flight",
 }

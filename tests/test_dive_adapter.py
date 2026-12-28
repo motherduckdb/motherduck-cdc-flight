@@ -279,7 +279,7 @@ def test_a_title_that_now_names_a_second_dive_creates_and_updates_nothing(md):
     ids=["no-share", "other-database"],
 )
 def test_what_cannot_be_applied_is_not_approved(md, component, kw):
-    with pytest.raises(da.Refused):
+    with pytest.raises(da.Refused, match="no title or share|only the operations database"):
         approve(md, component, **kw)
 
 
@@ -392,3 +392,11 @@ def test_a_write_that_does_not_read_back_is_not_recorded_done(md):
         apply(md, approve(md), journal, guard=Dropped)
     assert stopped.value.phases[0].state == "conflict"
     assert journal.entries == [("intent", "content")]
+
+
+def test_the_right_source_over_another_share_resource_is_still_to_do(md):
+    md.content, md.share = deploy_dive.render(SHARE, owner=OWNER), OTHER_SHARE
+    approval = approve(md)
+    assert states(da.compare(md, approval, COMPONENT, OWNER))["content"] == "todo"
+    apply(md, approval)
+    assert md.share == SHARE and md.writes == ["content", "metadata"]

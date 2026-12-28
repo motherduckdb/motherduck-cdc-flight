@@ -665,3 +665,20 @@ def test_an_alerts_view_that_fails_is_reported_and_does_not_stop(world):
     result = sa.apply(md, deploy_store.Store(md.con), approval, Journal(), org=ORG)
     assert result.alerts_view == "failed:OSError"
     assert {p.state for p in result.phases} <= {"done", "not_applicable"}
+
+
+@pytest.mark.parametrize(
+    "name, table",
+    [("registry", "cdc_ops.main.flights"), ("releases", "cdc_internal.shop.releases")],
+)
+def test_a_record_put_back_after_it_was_written_is_written_again(world, name, table):
+    deployed(world)
+    approval = approve(world)
+    before = world.con.execute(f"SELECT * FROM {table}").fetchall()
+    upgrade(world, approval)
+    world.con.execute(f"DELETE FROM {table}")
+    for row in before:
+        world.con.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(row))})", list(row))
+    md, _, result = upgrade(world, approval)
+    assert md.writes == [name, "view"]
+    assert {p.state for p in result.phases} <= {"done", "not_applicable"}

@@ -318,6 +318,19 @@ fails when it gains an effect an upgrade neither requires nor makes, and pins th
 which `store.ensure()` never adds to an existing table. As for the source adapter, a caller with another
 operations database than `cdc_ops` refuses first (`planned()` does; `approve()` takes no such argument).
 
+### Notifier adapter
+
+`deploy/notifier_adapter.py` is the notifier step of an upgrade in the same terms; no command calls it yet.
+A deploy of the notifier file writes its Flight, then (even for an unchanged Flight) the `('*','notify')`
+registry row with the alert settings every source defaults to, then the alerts view. So the approval holds the
+Flight's before, its content and a fingerprint of the row and those settings: an owner's edit of either since
+approval is a conflict, not overwritten (one made while `register`'s transaction is open is lost, as for a
+source), and the file's alert settings are bound too. A schedule that is off stays off (the deploy of the file
+turns it on; an upgrade updates the other fields only). The plan reads as an update while the row or settings differ from the file. It never creates the
+notifier (source Flights hold its id), and refuses what `deploy_notifier.main` would: another organization, a
+missing secret, another operations database than `cdc_ops`. It also blocks when the registry row names another
+Flight than the one found by name, which source Flights wouldn't start.
+
 ### Dive adapter
 
 `deploy/dive_adapter.py` is the operations Dive's step of an upgrade in the same terms; no command calls it yet.
