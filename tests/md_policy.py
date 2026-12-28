@@ -22,8 +22,9 @@ POLICY = Path(__file__).with_name("md_allowlist.json")
 # nodes (test_backfill_queue_md: its slot limit and claim tokens rest on MotherDuck's conflicts)
 # and the claim guard's two (test_claim_guard: the fence rules behind them, against a second
 # client). 42 since the lease fence's node (test_lease_fence: take against guarded write for
-# each worker lease, which rests on MotherDuck's conflicts).
-BUDGET = 42
+# each worker lease, which rests on MotherDuck's conflicts). 44 since the source upgrade's two
+# nodes (test_upgrade_md: a lost process, and a second one arriving).
+BUDGET = 44
 PASSED = set()
 # Functions whose [motherduck] variant pytest_generate_tests left out; the remote cases any
 # plugin deselected (the budget here, -k, -m, --deselect); the remote cases in the final

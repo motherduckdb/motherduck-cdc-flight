@@ -207,5 +207,15 @@
     "nodeid": "tests/test_lease_fence.py::test_motherduck_refuses_a_takeover_beside_a_guarded_write[motherduck]",
     "observed_seconds": 7.79,
     "reason": "No worker lease lets a takeover and the holder's guarded write both commit."
+  },
+  {
+    "nodeid": "tests/test_upgrade_md.py::test_a_source_upgrade_survives_a_lost_process_after_each_write[motherduck]",
+    "observed_seconds": 16.1,
+    "reason": "A source's upgrade resumes after a process is lost at each kind of write."
+  },
+  {
+    "nodeid": "tests/test_upgrade_md.py::test_a_second_process_never_writes_beside_the_first[motherduck]",
+    "observed_seconds": 14.9,
+    "reason": "A second process writes nothing beside a working upgrade; of two takers one wins."
   }
 ]
