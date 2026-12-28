@@ -315,7 +315,8 @@ when missing) or made by the step's `schema` phase, `create_schema()` and `store
 tables and add columns. The plan prints what is missing and reads as an update while anything is, and apply
 stops if more is missing than was approved. `tests/test_setup_adapter.py` records what a bootstrap writes and
 fails when it gains an effect an upgrade neither requires nor makes, and pins the setup tables' columns,
-which `store.ensure()` never adds to an existing table.
+which `store.ensure()` never adds to an existing table. As for the source adapter, a caller with another
+operations database than `cdc_ops` refuses first (`planned()` does; `approve()` takes no such argument).
 
 ## Data model
 

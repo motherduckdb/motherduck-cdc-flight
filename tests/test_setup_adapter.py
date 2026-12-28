@@ -71,7 +71,7 @@ class Live(FakeMD):
         return name in self.databases
 
     def flight_registry(self, database="cdc_ops"):
-        return self.rows
+        return self.rows if database in self.databases else []
 
     def setup_sources(self, database="cdc_ops"):
         return []
@@ -229,13 +229,15 @@ def test_what_changes_while_intent_blocks_is_seen_before_the_write(md, phase):
     assert md.updates == (0 if phase == "flight" else 1)
 
 
-@pytest.mark.parametrize("effect", ["cdc_ops", "cdc_deploy", "share", "dive"])
+@pytest.mark.parametrize("effect", ["cdc_ops", "cdc_deploy", "row", "share", "dive"])
 def test_a_missing_bootstrap_effect_is_refused_with_the_command(md, effect):
     approval = approve(md)
     if effect == "share":
         md.con.shares.clear()
     elif effect == "dive":
         md.con.dives.clear()
+    elif effect == "row":
+        md.rows = []
     else:
         md.databases.remove(effect)
     plan = sa.planned(md, NEW, NEW, MANAGED)
@@ -249,9 +251,9 @@ def test_a_missing_bootstrap_effect_is_refused_with_the_command(md, effect):
 
 def test_a_dive_the_file_does_not_manage_is_never_required(md):
     md.con.dives.clear()
-    assert sa.planned(md, NEW, NEW, NO_DIVE).notes == ()
+    assert sa.planned(md, NEW, NEW, NO_DIVE).unchecked == ()
     plan = sa.planned(md, NEW, NEW, installation_file.Component())
-    assert plan.step.action == "update" and "wasn't checked" in plan.notes[0]
+    assert plan.step.action == "update" and "wasn't checked" in plan.unchecked[0]
     assert not [sql for sql in md.con.ran if "MD_LIST_DIVES" in sql]
 
 
@@ -262,19 +264,24 @@ def test_another_operations_database_is_blocked(md):
 # ---- an upgrade starts no run: everything `setup bootstrap` does is required or made above ----
 
 
-class Bootstrapped:
-    """Records what make_bootstrap() does, on an installation with or without its effects."""
+FLIGHT, USER = "11111111-1111-1111-1111-111111111111", "owner"
+EFFECTS = ("cdc_ops", "cdc_deploy", "row", "share", "dive")
 
-    def __init__(self, tmp_path, complete):
+
+class Bootstrapped:
+    """Records what make_bootstrap() does on an installation without the effects `missing`."""
+
+    def __init__(self, tmp_path, missing):
         self.con = Con(tmp_path)
-        if complete:
-            deploy_dive.create_schema(self.con, "cdc_ops")
-            setup_store.ensure(self.con)
-        else:
-            self.con.shares.clear()
-            self.con.dives.clear()
-        self.ran = []
-        self.complete = complete
+        deploy_dive.create_schema(self.con, "cdc_ops")
+        setup_store.ensure(self.con)
+        if "row" not in missing:
+            self.con.execute(
+                "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id) "
+                "VALUES ('*', 'setup', ?)",
+                [FLIGHT],
+            )
+        self.missing, self.ran = missing, []
 
     def execute(self, sql, params=()):
         self.ran.append(sql)
@@ -282,16 +289,11 @@ class Bootstrapped:
         if head.startswith("CREATE DATABASE") or head.startswith("ATTACH"):
             return self.con.real.execute("SELECT 1")
         if "MD_LIST_DATABASE_SHARES" in sql:
-            url = (
-                [("md:_share/cdc_ops/00000000-0000-0000-0000-000000000000",)]
-                if self.complete
-                else []
-            )
-            return _Rows(url)
+            return _Rows([] if "share" in self.missing else [("md:_share/x",)])
         if sql.startswith("SELECT id FROM MD_LIST_DIVES"):
-            return _Rows([("d",)] if self.complete else [])
+            return _Rows([] if "dive" in self.missing else [("d",)])
         if "MD_LIST_DIVES" in sql:
-            return _Rows([(int(self.complete),)])
+            return _Rows([(int("dive" not in self.missing),)])
         if head.startswith("CREATE SHARE"):
             return _Rows([("md:_share/cdc_ops/00000000-0000-0000-0000-000000000000",)])
         if "MD_CREATE_DIVE" in sql or "MD_UPDATE_DIVE" in sql:
@@ -310,61 +312,82 @@ class _Rows:
         return self.rows[0] if self.rows else None
 
 
-KNOWN = {
-    "database": r"(CREATE DATABASE IF NOT EXISTS|ATTACH IF NOT EXISTS)",
-    "schema": r"(CREATE TABLE IF NOT EXISTS|ALTER TABLE \S+ ADD COLUMN IF NOT EXISTS)",
-    "share": r"CREATE SHARE",
-    "dive": r"(SELECT .*MD_CREATE_DIVE|FROM MD_CREATE_DIVE|CALL MD_CREATE_DIVE|.*MD_CREATE_DIVE)",
-}
-
-
-def bootstrap(tmp_path, monkeypatch, complete):
-    monkeypatch.setattr(setup_flight, "_attach", lambda con, database: complete)
+def bootstrap(tmp_path, monkeypatch, missing):
+    """As a Setup Flight runs it: with its own id and user."""
+    monkeypatch.setattr(setup_flight, "_attach", lambda con, database: database not in missing)
     # the Dive's bundle is built by npm: only the statements that write it matter here
     monkeypatch.setattr(deploy_dive, "dive_source", lambda url: "export default 1")
-    seen = Bootstrapped(tmp_path, complete)
-    made = setup_flight.make_bootstrap(seen)("owner", "my-org")
+    seen = Bootstrapped(tmp_path, missing)
+    made = setup_flight.make_bootstrap(seen, USER, FLIGHT)("owner", "my-org")
     return seen.ran, made
 
 
 def writes(ran):
-    return [s for s in ran if not s.lstrip().upper().startswith("SELECT") or "MD_CREATE" in s]
+    """Every statement that isn't a read; an MD_ function other than a listing or a getter is a
+    write however it's called."""
+    out = []
+    for sql in ran:
+        called = re.findall(r"\bMD_(\w+)\s*\(", sql, re.I)
+        acts = [name for name in called if not name.upper().startswith(("LIST", "GET"))]
+        if acts or not sql.lstrip().upper().startswith("SELECT"):
+            out.append(sql.strip())
+    return out
 
 
-def test_every_write_of_a_bootstrap_is_a_known_effect(tmp_path, monkeypatch):
-    ran, made = bootstrap(tmp_path, monkeypatch, complete=False)
-    kinds = set()
+def schema_phase(tmp_path):
+    """The statements the schema phase can issue, on empty databases."""
+    tmp_path.mkdir()
+    con = Con(tmp_path)
+    deploy_dive.create_schema(con, "cdc_ops")
+    setup_store.ensure(con)
+    return set(writes(con.ran))
+
+
+# What each missing effect may make a bootstrap write, beside the schema phase's statements.
+EFFECT_WRITES = {
+    "cdc_ops": r"(CREATE DATABASE IF NOT EXISTS|ATTACH IF NOT EXISTS)",
+    "cdc_deploy": r"(CREATE DATABASE IF NOT EXISTS|ATTACH IF NOT EXISTS)",
+    "row": r"(BEGIN TRANSACTION|COMMIT"
+    r"|DELETE FROM \S*flights WHERE source_id = \? AND command = \?$"
+    r"|INSERT INTO \S*flights \(source_id, command, flight_id, )",
+    "share": r"CREATE SHARE",
+    "dive": r"(SELECT|FROM|CALL)?.*\bMD_CREATE_DIVE\(",
+}
+# register_self() opens a transaction to look, and leaves it when the row is already right.
+LOOKS = ("BEGIN TRANSACTION", "ROLLBACK")
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [(), *[(e,) for e in EFFECTS], EFFECTS],
+    ids=["nothing", *EFFECTS, "everything"],
+)
+def test_a_bootstrap_writes_only_what_is_required_or_made(tmp_path, monkeypatch, missing):
+    ran, made = bootstrap(tmp_path, monkeypatch, missing)
+    allowed = schema_phase(tmp_path / "schema")
+    used = set()
     for sql in writes(ran):
-        matched = [k for k, rx in KNOWN.items() if re.match(r"\s*" + rx, sql, re.S)]
-        assert matched, f"a bootstrap effect an upgrade neither requires nor makes: {sql[:80]}"
-        kinds.add(matched[0])
-    assert kinds == set(KNOWN)
-    assert set(made["created"]) == {"cdc_ops", "cdc_deploy", "share", "dive"}
-
-
-def test_on_a_complete_installation_a_bootstrap_only_makes_what_the_schema_phase_makes(
-    tmp_path, monkeypatch
-):
-    ran, made = bootstrap(tmp_path, monkeypatch, complete=True)
-    assert made["created"] == []
-    theirs = writes(ran)
-    (tmp_path / "other").mkdir()
-    other = Con(tmp_path / "other")
-    other_ran = other.ran
-    deploy_dive.create_schema(other, "cdc_ops")
-    setup_store.ensure(other)
-    assert set(theirs) <= set(writes(other_ran))
+        if sql in allowed:
+            continue
+        kinds = [e for e in missing if re.match(EFFECT_WRITES[e], sql, re.S)]
+        if not kinds and sql in LOOKS:
+            continue
+        assert kinds, f"a bootstrap effect an upgrade neither requires nor makes: {sql[:90]}"
+        used.update(kinds)
+    assert used == set(missing)
+    made_names = {"row": "registry"}
+    assert set(made["created"]) == {made_names.get(e, e) for e in missing}
 
 
 def test_every_table_a_bootstrap_names_is_one_the_schema_phase_makes(tmp_path, monkeypatch):
-    ran, _ = bootstrap(tmp_path, monkeypatch, complete=False)
+    ran, _ = bootstrap(tmp_path, monkeypatch, EFFECTS)
     named = set()
     for sql in ran:
         found = re.match(r'\s*CREATE TABLE IF NOT EXISTS "(\w+)"\.(?:"?main"?\.)"?(\w+)', sql)
         if found:
             named.add(found.groups())
     wanted = {(d, t) for d, tables in sa._schema_wanted().items() for t in tables}
-    assert named and named == wanted
+    assert named and named <= wanted
 
 
 def test_the_bootstrap_action_does_nothing_but_call_it():

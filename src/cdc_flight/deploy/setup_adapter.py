@@ -44,12 +44,12 @@ class Planned:
     """What the upgrade's preview shows of the Setup step. `step`: setup_cli.planned()'s, made
     BLOCKED when something only a bootstrap makes is missing, and "update" while `schema` isn't
     empty. `schema`: the missing tables and columns, which the preview prints and the digest
-    binds. `notes`: what wasn't checked. `open_setups`: the sources whose setup isn't finished,
+    binds. `unchecked`: what wasn't checked. `open_setups`: the sources whose setup isn't finished,
     which need `draft` and `check` again once the Flight is updated."""
 
     step: inspection.PlannedStep
     schema: tuple = ()
-    notes: tuple = ()
+    unchecked: tuple = ()
     open_setups: tuple = ()
 
 
@@ -98,16 +98,20 @@ def missing_schema(md):
 
 
 def missing_effects(md, dive):
-    """(refusals, notes): what only a bootstrap makes and this installation lacks. `dive`: the
+    """(refusals, unchecked): what only a bootstrap makes and this installation lacks. `dive`: the
     installation file's [dive] component. A Dive the file doesn't manage is never required. A
     failed read raises."""
     missing = [f"the database {name}" for name in (OPS, DEPLOY) if not md.database_exists(name)]
+    key = (setup_flight.REGISTRY_SOURCE, setup_flight.REGISTRY_COMMAND)
+    if md.database_exists(OPS):
+        if not any((r["source_id"], r["command"]) == key for r in md.flight_registry(OPS)):
+            missing.append('the "Setup" Flight\'s row in cdc_ops')
     shares = md.con.execute(
         "SELECT count(*) FROM MD_LIST_DATABASE_SHARES() WHERE name = ?", [OPS]
     ).fetchone()
     if not shares[0]:
         missing.append(f"the {OPS} share")
-    notes = []
+    unchecked = []
     if dive.mode == installation_file.MANAGED:
         titled = md.con.execute(
             "SELECT count(*) FROM MD_LIST_DIVES() WHERE title = ?", [dive.title]
@@ -115,11 +119,11 @@ def missing_effects(md, dive):
         if not titled[0]:
             missing.append("the operations Dive")
     elif dive.mode != installation_file.ABSENT:
-        notes.append(
+        unchecked.append(
             "the operations Dive wasn't checked: the installation file doesn't mark it managed"
         )
     refusals = tuple(f"{what} is missing: run {BOOTSTRAP}" for what in missing)
-    return refusals, tuple(notes)
+    return refusals, tuple(unchecked)
 
 
 def planned(md, package, version, dive, ops_database=OPS):
@@ -128,15 +132,13 @@ def planned(md, package, version, dive, ops_database=OPS):
         reason = f"this release upgrades an installation on the operations database {OPS} only"
         return Planned(inspection.PlannedStep(inspection.BLOCKED, reason))
     try:
+        refusals, unchecked = missing_effects(md, dive)
+        if refusals:
+            blocked = inspection.PlannedStep(inspection.BLOCKED, "; ".join(refusals))
+            return Planned(blocked, unchecked=unchecked)
         step = setup_cli.planned(md, package, version, ops_database)
         if step.action not in (inspection.UPDATE, inspection.UNCHANGED):
-            return Planned(step)
-        refusals, notes = missing_effects(md, dive)
-        if refusals:
-            blocked = dataclasses.replace(
-                step, action=inspection.BLOCKED, reason="; ".join(refusals)
-            )
-            return Planned(blocked, notes=notes)
+            return Planned(step, unchecked=unchecked)
         schema = missing_schema(md)
         open_setups = tuple(
             sorted(
@@ -150,7 +152,7 @@ def planned(md, package, version, dive, ops_database=OPS):
         return Planned(inspection.PlannedStep(inspection.UNKNOWN, reason))
     if schema:
         step = dataclasses.replace(step, action=inspection.UPDATE)
-    return Planned(step, schema, notes, open_setups)
+    return Planned(step, schema, unchecked, open_setups)
 
 
 def _usable(md, flight_id, summary):
@@ -281,10 +283,16 @@ def _apply(md, approval, journal, dive, guard):
     def judged():
         return _schema_state(md, approval)
 
-    if _still_to_do(schema, *judged()) and _write(journal, schema, judged, make):
+    added = []
+
+    def make_counted():
+        added.extend(missing_schema(md))
+        make()
+
+    if _still_to_do(schema, *judged()) and _write(journal, schema, judged, make_counted):
         missing = missing_schema(md)
         _read_back(schema, not missing, f"still missing: {', '.join(missing)}")
-        journal.done(schema, dict(added=len(approval.schema)))
+        journal.done(schema, dict(added=len(added)))
     else:
         journal.done(schema, dict(found=True))
 
