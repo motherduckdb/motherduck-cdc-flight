@@ -932,8 +932,12 @@ def current_source(world, **replace):
     return dataclasses.replace(found, problems=())
 
 
+# The level this code records, so what record() stores and a plan of TARGET would write.
+HERE = releases.STAMP["apply"]
+
+
 def record(world, found, **levels):
-    stamped = {c.replace("-", "_"): releases.QUEUE for c in releases.STAMP}
+    stamped = {c.replace("-", "_"): HERE for c in releases.STAMP}
     releases_table(world, **{**stamped, **levels})
     return si.planned(df.MD(Guard(world.con)), found, TARGET)
 
@@ -941,17 +945,17 @@ def record(world, found, **levels):
 def test_a_release_record_write_is_a_change_even_when_the_flights_are_current(world):
     found = current_source(world)
     assert record(world, found).action == "unchanged"
-    step = record(world, found, apply=releases.QUEUE - 1, compact=releases.QUEUE + 1)
+    step = record(world, found, apply=HERE - 1, compact=HERE + 1)
     assert step.action == "update"
     assert set(step.changes) == {
-        f"apply: release level {releases.QUEUE - 1} -> {releases.QUEUE}",
-        f"compact: release level {releases.QUEUE + 1} -> {releases.QUEUE}",
+        f"apply: release level {HERE - 1} -> {HERE}",
+        f"compact: release level {HERE + 1} -> {HERE}",
     }
-    assert step.before["ingest:level"] == str(releases.QUEUE)
+    assert step.before["ingest:level"] == str(HERE)
     assert step.before["revision"] == "1"
     world.con.execute("DELETE FROM cdc_internal.shop.releases WHERE command = 'compact'")
     step = si.planned(df.MD(Guard(world.con)), found, TARGET)
-    assert f"compact: release level none -> {releases.QUEUE}" in step.changes
+    assert f"compact: release level none -> {HERE}" in step.changes
 
 
 def test_the_planned_level_is_the_target_releases_not_this_tools(world, monkeypatch):
@@ -961,8 +965,8 @@ def test_the_planned_level_is_the_target_releases_not_this_tools(world, monkeypa
     monkeypatch.setattr(manifest, "facts", lambda package: target)
     step = record(world, found)  # the store records this code's levels
     assert step.action == "update"
-    assert f"apply: release level {releases.QUEUE} -> {releases.QUEUE - 1}" in step.changes
-    stamped = {c.replace("-", "_"): releases.QUEUE - 1 for c in releases.STAMP}
+    assert f"apply: release level {HERE} -> {HERE - 1}" in step.changes
+    stamped = {c.replace("-", "_"): HERE - 1 for c in releases.STAMP}
     assert record(world, found, **stamped).action == "unchanged"
 
 

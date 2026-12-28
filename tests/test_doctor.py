@@ -775,3 +775,12 @@ def test_a_running_rebuild_says_when_its_worker_was_last_heard_from(db, tmp_path
         f"2026-12-27 {heard} UTC; if it stays quiet, another backfill run can take it over after "
         f"2026-12-27 {after} UTC)"
     )
+
+
+def test_a_source_at_the_queues_level_is_told_the_retry_waits(db):
+    healthy(db)
+    db.con.execute("UPDATE cdc_internal.s.releases SET keyless_guard = ?", [releases.QUEUE])
+    found = db.check("release_levels")
+    assert found.summary.endswith(
+        "Not available until they run this release: retrying a newly added table's first copy"
+    )

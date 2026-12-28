@@ -66,6 +66,13 @@ Each refusal prints the command to run.
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Retried first copies, and rolling back
+
+The release after 0.7.0 records a newly added table's first copy and retries it ([operations.md](operations.md#the-rebuild-queue)).
+Deploying an earlier release for a source lowers the level it records: apply stops retrying, and the records stay in
+the source's change log. After you upgrade again, apply queues a copy that is still waiting and was approved in the
+last 7 days, unless the table was removed or added again, or a rebuild of it was asked for meanwhile.
+
 ### Upgrading to 0.7.0
 
 From 0.6.0 or 0.6.1. Sources can be upgraded one at a time, in any order and with nothing paused: there is no new

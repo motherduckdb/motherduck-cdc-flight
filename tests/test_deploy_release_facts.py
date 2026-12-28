@@ -173,3 +173,12 @@ def test_an_installed_tool_reads_the_committed_manifest_and_never_guesses(monkey
     for unknown in ("9.9.9", "0.5.3"):  # no manifest, and a recognition record only
         with pytest.raises(manifest.UnknownRelease, match=f"no manifest for release {unknown}"):
             manifest.facts(unknown)
+
+
+def test_deploying_0_7_0_from_this_tool_records_0_7_0s_levels(tmp_path, capsys, monkeypatch):
+    """This code is at a higher level: what's recorded for a source that stays on 0.7.0 is
+    that release's."""
+    monkeypatch.setattr(origin, "checkout_root", lambda: None)
+    md, _ = applied(tmp_path, capsys, **{f'package = "{SHA}"': 'package = "0.7.0"'})
+    assert md.levels == manifest.load("0.7.0")["levels"]
+    assert set(md.levels.values()) == {releases.STAMP["apply"] - 1}

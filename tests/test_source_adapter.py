@@ -21,10 +21,13 @@ from cdc_flight.deploy import source_adapter as sa  # noqa: E402
 world = ts.world
 deployable = ts.deployable
 
+# The level this code records, which an apply of its own release writes.
+HERE = releases.STAMP["apply"]
+
 
 def deployed(world, **replace):
     world.deploy("shop", **replace)
-    ts.releases_table(world, **{c.replace("-", "_"): releases.QUEUE - 1 for c in releases.STAMP})
+    ts.releases_table(world, **{c.replace("-", "_"): HERE - 1 for c in releases.STAMP})
 
 
 def approve(world):
@@ -91,9 +94,7 @@ class Apply:
             )  # fmt: skip
 
     def releases(self):
-        ts.releases_table(
-            self.world, **{c.replace("-", "_"): releases.QUEUE for c in releases.STAMP}
-        )
+        ts.releases_table(self.world, **{c.replace("-", "_"): HERE for c in releases.STAMP})
 
 
 def test_before_anything_every_phase_is_to_do(world):
@@ -163,7 +164,7 @@ def test_a_saved_revision_a_row_or_a_level_nobody_approved_stops(world):
     approval = approve(world)
     world.con.execute("UPDATE cdc_ops.main.flights SET max_runtime_sec = 7 WHERE command = 'apply'")
     assert others(compare(world, approval))["registry"] == "conflict"
-    ts.releases_table(world, apply=releases.QUEUE + 3)
+    ts.releases_table(world, apply=HERE + 3)
     assert others(compare(world, approval))["releases"] == "conflict"
 
 
