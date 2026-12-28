@@ -236,7 +236,7 @@ def test_resume_converges_after_a_failure_at_every_write(
         assert mine.clock() - resumed >= ua.SETTLE_S
 
 
-def test_a_flight_put_back_by_hand_after_done_is_updated_again(world, clients):
+def test_a_flight_put_back_by_hand_after_done_is_a_conflict(world, clients):
     mine, _ = clients
     deployed(world)
     approval, run = approve(world), Run(world)
@@ -245,7 +245,8 @@ def test_a_flight_put_back_by_hand_after_done_is_updated_again(world, clients):
     before = dict(flight["versions"][-1])
     run.fault = ("file", 1, "raises before the call")
     stopped(lambda: start(mine, run, approval))
-    # The journal says done; live says as before. Live wins.
+    # The journal says done; live has the old content under a new version number, which is
+    # neither as approved nor as before. Live wins over the journal.
     flight["versions"].append(before)
     flight["summary"]["current_version"] += 1
     world.sync()
@@ -266,6 +267,6 @@ def test_an_owners_edit_after_a_stop_is_a_conflict_and_stays_open(world, clients
     flight["summary"]["current_version"] += 1
     world.sync()
     conflict = stopped(lambda: finish(mine, run))
-    assert conflict.state == "conflict" and third not in str(run.effects)
+    assert conflict.state == "conflict"
     assert run.effects == dict(update=2)
     assert mine.upgrade(only(mine))["state"] == "open"
